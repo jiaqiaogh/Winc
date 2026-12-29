@@ -25,7 +25,17 @@ impl ApplicationHandler<Envelope> for Winc {
                 }
             }
             UserEvent::UpdateFound(version) => {
+                let newly_found = version.as_ref().is_some_and(|new| {
+                    self.shared.update.borrow().as_ref() != Some(new)
+                });
                 *self.shared.update.borrow_mut() = version;
+                if cfg!(windows) && newly_found
+                    && let Some(app) = self.active_editor_key().and_then(|key| self.by_key(key))
+                {
+                    app.open_settings_target(crate::winc::SettingsTarget::Setting(
+                        winc_layout::Setting::Updates,
+                    ));
+                }
                 for slot in &mut self.windows {
                     slot.app.request_redraw();
                 }

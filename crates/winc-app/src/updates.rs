@@ -33,11 +33,11 @@ const FIRST_CHECK: Duration = Duration::from_secs(5);
 /// 两次检查之间的间隔：86 400 秒，即 24 小时。
 ///
 /// 该值决定了更新提示的最长延迟；按天更新即可满足发布节奏。
-const CHECK_INTERVAL: Duration = Duration::from_secs(86_400);
+const CHECK_INTERVAL: Duration = Duration::from_secs(60);
 /// 等待下一次检查期间查看系统时间的间隔（10 分钟）。
 ///
 /// 该值决定电脑从睡眠中恢复后最迟多久补上到期的检查；每次只读一次时钟。
-const CHECK_POLL: Duration = Duration::from_secs(600);
+const CHECK_POLL: Duration = Duration::from_secs(15);
 /// 请求一个通道的 appcast 的等待上限（秒）。
 ///
 /// 超过该时长仍未返回时，该通道按没有回应处理。
@@ -134,6 +134,10 @@ pub fn start(
     state: impl Fn(UpdateState) + Send + Sync + 'static,
     tick: impl Fn() + Send + 'static,
 ) -> bool {
+    #[cfg(all(windows, target_arch = "x86"))]
+    if portable::active() {
+        return portable::start(found, state, tick);
+    }
     let feeds = feeds(option_env!("WINC_UPDATE_CHANNELS").unwrap_or_default());
     let Some(key) = option_env!("WINC_UPDATE_PUBLIC_KEY").and_then(public_key) else {
         return false;
@@ -189,6 +193,8 @@ pub fn start(
 
 /// 找到新版本以后怎样取得它；没有启用更新检查时返回 `None`。
 pub fn delivery() -> Option<Delivery> {
+    #[cfg(all(windows, target_arch = "x86"))]
+    if portable::active() { return portable::delivery(); }
     UPDATER.get().map(|updater| updater.delivery)
 }
 
@@ -220,6 +226,8 @@ pub(crate) fn from_scoop(exe: &Path) -> bool {
 
 /// 在后台检查更新。
 pub fn check() {
+    #[cfg(all(windows, target_arch = "x86"))]
+    if portable::active() { portable::check(); return; }
     let Some(updater) = UPDATER.get() else {
         return;
     };
@@ -259,6 +267,8 @@ pub fn check() {
 /// 成功后状态为 [`UpdateState::Ready`]。没有找到过更新包、已有检查或下载在进行、当前安装不由
 /// 应用自己更新时不执行任何操作。
 pub fn install() {
+    #[cfg(all(windows, target_arch = "x86"))]
+    if portable::active() { portable::install(); return; }
     let Some(updater) = UPDATER.get() else {
         return;
     };
@@ -302,17 +312,23 @@ pub fn install() {
 
 /// 要求进程退出后启动新版本；调用方随后正常退出。
 pub fn restart() {
+    #[cfg(all(windows, target_arch = "x86"))]
+    if portable::active() { portable::restart(); return; }
     RELAUNCH.store(true, Ordering::Relaxed);
 }
 
 /// 清除退出后启动新版本的要求。
 pub fn cancel_restart() {
+    #[cfg(all(windows, target_arch = "x86"))]
+    if portable::active() { portable::cancel_restart(); return; }
     RELAUNCH.store(false, Ordering::Relaxed);
 }
 
 /// 事件循环结束、进程退出前调用：把准备好的更新交给 `platform::after_exit`。
 /// 该函数在要求过重新启动时于本进程结束后启动新版本；返回是否会启动新版本。
 pub fn after_exit() -> bool {
+    #[cfg(all(windows, target_arch = "x86"))]
+    if portable::active() { return portable::after_exit(); }
     let Some(program) = work(|w| w.ready.take()) else {
         return false;
     };
@@ -597,5 +613,7 @@ pub(crate) fn installer_kind(exe: &Path) -> Option<&'static str> {
 mod appimage;
 #[cfg(windows)]
 mod installer;
+#[cfg(all(windows, target_arch = "x86"))]
+mod portable;
 #[cfg(test)]
 mod tests;

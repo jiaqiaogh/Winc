@@ -389,7 +389,6 @@ pub(super) fn set_menu(registry: &mut impl Registry, menu: Option<&Menu<'_>>, re
     for class in MENU_CLASSES {
         let key = menu_key(class);
         match menu {
-            Some(_) if machine => registry.delete_value(&key, "LegacyDisable"),
             Some(menu) => {
                 let (label, target) = match class {
                     "*" => (menu.file, "%1"),
@@ -459,22 +458,24 @@ pub(super) fn register_default_apps(registry: &mut impl Registry, exe: &Path, de
     let associations = format!(r"{CAPABILITIES}\FileAssociations");
     registry.set_text(CAPABILITIES, "ApplicationName", "Winc");
     registry.set_text(CAPABILITIES, "ApplicationDescription", description);
-    let mut shared = false;
+    let exe = exe.display();
     for kind in FILE_TYPES {
         let class = format!("winc.{kind}");
-        let command = format!(r"Software\Classes\{class}\shell\open\command");
+        let own_key = format!(r"Software\Classes\{class}");
+        let command = format!(r"{own_key}\shell\open\command");
         let own = registry.has_key(false, &command) || registry.has_key(true, &command);
-        shared |= !own;
+        if own {
+            // This Winc instance replaces its own stale launch commands.
+            registry.set_text(&format!(r"{own_key}\DefaultIcon"), "", &format!("{exe},0"));
+            registry.set_text(&command, "", &format!(r#""{exe}" "%1""#));
+        }
         let class = if own { class.as_str() } else { SHARED_CLASS };
         registry.set_text(&associations, &format!(".{}", kind.to_lowercase()), class);
     }
-    if shared {
-        let key = format!(r"Software\Classes\{SHARED_CLASS}");
-        let exe = exe.display();
-        registry.set_text(&key, "", "Winc File");
-        registry.set_text(&format!(r"{key}\DefaultIcon"), "", &format!("{exe},0"));
-        let command = format!(r#""{exe}" "%1""#);
-        registry.set_text(&format!(r"{key}\shell\open\command"), "", &command);
-    }
+    // Repair the fallback even when all individual Winc classes exist.
+    let key = format!(r"Software\Classes\{SHARED_CLASS}");
+    registry.set_text(&key, "", "Winc File");
+    registry.set_text(&format!(r"{key}\DefaultIcon"), "", &format!("{exe},0"));
+    registry.set_text(&format!(r"{key}\shell\open\command"), "", &format!(r#""{exe}" "%1""#));
     registry.set_text(REGISTERED_APPLICATIONS, "Winc", CAPABILITIES);
 }

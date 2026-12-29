@@ -100,7 +100,10 @@ fn a_machine_wide_menu_is_hidden_rather_than_removed() {
     for class in MENU_CLASSES {
         let key = menu_key(class);
         assert_eq!(registry.value(&key, "LegacyDisable"), None);
-        assert_eq!(registry.value(&key, ""), None);
+        assert_eq!(
+            registry.value(&key, ""),
+            Some(if class == "*" { menu().file } else { menu().folder }),
+        );
     }
 }
 

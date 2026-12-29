@@ -63,3 +63,10 @@ pub(crate) fn open_default_apps() -> std::io::Result<()> {
     #[cfg(not(windows))]
     Ok(())
 }
+
+
+/// Repair Windows Winc-owned associations to point to this executable.
+pub(crate) fn sync_current_executable() {
+    #[cfg(windows)]
+    windows::sync_current_executable();
+}

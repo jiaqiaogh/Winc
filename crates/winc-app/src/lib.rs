@@ -149,10 +149,12 @@ pub fn run() {
     let system = winc_i18n::Locale::system();
     winc_i18n::set_locale(system);
     let config_path = winc_config::config_path();
-    let (config, mut problems, source) = config_path
+    let (mut config, mut problems, source) = config_path
         .as_deref()
         .map(Config::load_with_source)
         .unwrap_or_default();
+    #[cfg(windows)]
+    config.apply_windows_portable_defaults();
     // 在初始化 NSApplication 之前把界面语言同步到 AppleLanguages，使系统面板、菜单与 Sparkle 一致；
     // 须在确定界面语言之前，跟随系统时系统语言不再含上次写入的值。
     #[cfg(target_os = "macos")]
@@ -245,6 +247,12 @@ pub fn run() {
         }
         _ => None,
     };
+
+    // Only the actual running instance may claim Windows shell associations.
+    #[cfg(windows)]
+    if !bench.silent() {
+        shell_integration::sync_current_executable();
+    }
 
     // 现场不再记着的终端输出在后台删掉；设置中关闭了保存时全部删掉。
     if !one_off

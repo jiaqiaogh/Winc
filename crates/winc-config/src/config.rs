@@ -1448,3 +1448,21 @@ pub fn project_config_path(root: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests;
+
+
+/// Default Windows preferences. Explicitly saved user choices are never overwritten.
+#[cfg(windows)]
+impl Config {
+    /// Apply defaults only to unset preferences.
+    pub fn apply_windows_portable_defaults(&mut self) {
+        self.line_numbers.get_or_insert(true);
+        self.sticky_scroll.get_or_insert(true);
+        self.minimap.get_or_insert(true);
+        self.word_wrap.get_or_insert(true);
+        self.mark_unsaved_changes.get_or_insert(false);
+        self.close_tab_on_double_click.get_or_insert(true);
+        self.tree_show_details.get_or_insert(true);
+        self.render_whitespace.get_or_insert(RenderWhitespace::Selection);
+        self.update_auto_check.get_or_insert(true);
+    }
+}

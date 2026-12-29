@@ -13,8 +13,8 @@ use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNo
 
 use super::Integration;
 use super::registry::{
-    Menu, Registry, capability_description, menu_labels, menu_on, register_default_apps, set_menu,
-    set_types, types_on,
+    Menu, Registry, CHOICES, capability_description, menu_labels, menu_on, register_default_apps,
+    set_menu, set_types, types_on,
 };
 
 /// 返回以 NUL 结尾的 UTF-16 文字。
@@ -223,7 +223,7 @@ pub(super) fn show_menu(on: bool) {
         file,
         folder,
     };
-    set_menu(&mut System, on.then_some(&menu), per_user());
+    set_menu(&mut System, on.then_some(&menu), true);
     notify();
 }
 
@@ -241,4 +241,38 @@ pub(super) fn open_default_apps() -> std::io::Result<()> {
     register_default_apps(&mut System, &exe, description);
     notify();
     crate::system::open_with_default_app(std::path::Path::new(DEFAULT_APPS_PAGE))
+}
+
+
+/// The user can explicitly turn an association off; otherwise default it on.
+#[allow(unsafe_code)]
+fn choice_enabled(name: &str) -> bool {
+    let Some(key) = Key::open(HKEY_CURRENT_USER, CHOICES, KEY_READ) else { return true; };
+    let mut kind = 0u32;
+    let mut value = 0u32;
+    let mut size = 4u32;
+    let status = unsafe {
+        RegQueryValueExW(
+            key.0, wide(name).as_ptr(), std::ptr::null(),
+            &mut kind, (&mut value as *mut u32).cast::<u8>(), &mut size,
+        )
+    };
+    status != ERROR_SUCCESS || kind != REG_DWORD || size != 4 || value != 0
+}
+
+/// Link only the Winc-owned file candidates and Explorer menu to this running copy.
+/// Windows UserChoice defaults for other programs are not touched.
+pub(super) fn sync_current_executable() {
+    let Ok(exe) = std::env::current_exe() else { return; };
+    register_default_apps(
+        &mut System, &exe, capability_description(winc_i18n::Locale::system()),
+    );
+    if choice_enabled("FileTypes") {
+        set_types(&mut System, true);
+    }
+    if choice_enabled("ContextMenu") {
+        let (file, folder) = menu_labels(winc_i18n::Locale::system());
+        set_menu(&mut System, Some(&Menu { exe: &exe, file, folder }), false);
+    }
+    notify();
 }
