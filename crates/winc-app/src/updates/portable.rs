@@ -7,7 +7,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use winc_config::json::Json;
+use winc_config::Json;
 
 use super::{Delivery, FIRST_CHECK, CHECK_INTERVAL, CHECK_POLL, download};
 use crate::web::{Failure, fetch_with};
