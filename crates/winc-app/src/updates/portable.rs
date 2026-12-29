@@ -89,6 +89,35 @@ pub(super) fn start(
     true
 }
 
+// Date suffixes are release revisions, not SemVer prereleases.
+fn release_key(version: &str) -> Option<String> {
+    let (core, date) = version.split_once('-').map_or((version, None), |(c, d)| (c, Some(d)));
+    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let parts: Vec<_> = core.split('.').collect();
+    if parts.len() != 3 || !parts.iter().all(|s| numeric(s)) {
+        return None;
+    }
+    if let Some(date) = date {
+        let fields: Vec<_> = date.split('.').collect();
+        if fields.len() != 4 || fields[0].len() != 4
+            || fields[1..].iter().any(|s| s.len() != 2)
+            || !fields.iter().all(|s| numeric(s))
+        {
+            return None;
+        }
+        Some(format!("{core}.{date}"))
+    } else {
+        Some(core.to_owned())
+    }
+}
+
+fn release_newer(candidate: &str, current: &str) -> bool {
+    match (release_key(candidate), release_key(current)) {
+        (Some(a), Some(b)) => super::newer(&a, &b),
+        _ => false,
+    }
+}
+
 fn parse_releases(bytes: &[u8]) -> Result<Option<Release>, Failure> {
     let text = std::str::from_utf8(bytes).map_err(|_| Failure::Invalid)?;
     let json = Json::parse(text).ok_or(Failure::Invalid)?;
@@ -102,8 +131,7 @@ fn parse_releases(bytes: &[u8]) -> Result<Option<Release>, Failure> {
         }
         let Some(tag) = release.get("tag_name").and_then(Json::as_str) else { continue; };
         let version = tag.strip_prefix('v').unwrap_or(tag);
-        if !version.bytes().all(|c| c.is_ascii_digit() || c == b'.')
-            || !super::newer(version, winc_version::VERSION)
+        if !release_newer(version, winc_version::VERSION)
         {
             continue;
         }
@@ -131,7 +159,7 @@ fn parse_releases(bytes: &[u8]) -> Result<Option<Release>, Failure> {
                 length: length as u64,
                 sha256: sha.to_ascii_lowercase(),
             };
-            if latest.as_ref().is_none_or(|old| super::newer(&candidate.version, &old.version)) {
+            if latest.as_ref().is_none_or(|old| release_newer(&candidate.version, &old.version)) {
                 latest = Some(candidate);
             }
         }
@@ -245,4 +273,18 @@ fn spawn_install_helper(target: &Path, package: &Path, digest: &str) -> std::io:
         .stderr(Stdio::null())
         .spawn()
         .map(drop)
+}
+
+#[cfg(test)]
+mod date_version_tests {
+    use super::release_newer;
+
+    #[test]
+    fn date_revisions_follow_the_base_and_each_other() {
+        assert!(release_newer("0.4.3-2026.12.29.01", "0.4.3"));
+        assert!(release_newer("0.4.3-2026.12.29.02", "0.4.3-2026.12.29.01"));
+        assert!(release_newer("0.4.3-2026.12.30.01", "0.4.3-2026.12.29.99"));
+        assert!(!release_newer("0.4.3", "0.4.3-2026.12.29.01"));
+        assert!(!release_newer("0.4.3.1", "0.4.3-2026.12.29.01"));
+    }
 }
