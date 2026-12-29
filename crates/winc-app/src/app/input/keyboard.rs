@@ -67,6 +67,10 @@ impl App {
     ///
     /// 要退出时置 `Closing::quit_requested`，由应用层结束事件循环。
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
+        #[cfg(all(windows, target_arch = "x86"))]
+        if self.suppress_ime_echo(event) {
+            return;
+        }
         if self.input.menu_repeat(event.physical_key, event.repeat) {
             return;
         }

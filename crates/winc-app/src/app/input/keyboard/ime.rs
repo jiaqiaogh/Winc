@@ -50,7 +50,35 @@ pub(super) fn composed_with_space(event: &KeyEvent, modifiers: ModifiersState) -
     Some(composed)
 }
 
+// Legacy Windows IMEs may echo a committed result through KeyboardInput.
+#[cfg(all(windows, target_arch = "x86"))]
+fn consume_commit_echo(
+    pending: &mut Option<(Recipient, String, Instant)>,
+    recipient: &Recipient,
+    text: Option<&str>,
+) -> bool {
+    let Some((owner, remaining, at)) = pending.take() else { return false; };
+    let Some(text) = text.filter(|text| !text.is_empty()) else { return false; };
+    if &owner != recipient || at.elapsed() >= EMPTY_PREEDIT_GRACE {
+        return false;
+    }
+    let Some(rest) = remaining.strip_prefix(text) else { return false; };
+    if !rest.is_empty() {
+        *pending = Some((owner, rest.to_owned(), at));
+    }
+    true
+}
+
 impl App {
+    #[cfg(all(windows, target_arch = "x86"))]
+    pub(super) fn suppress_ime_echo(&mut self, event: &KeyEvent) -> bool {
+        if event.state != ElementState::Pressed {
+            return false;
+        }
+        let recipient = self.ime_recipient();
+        consume_commit_echo(&mut self.ime.commit_echo, &recipient, event.text.as_deref())
+    }
+
     /// 组字文字已清空时，若后续按键或点击仍发生在原组字位置，说明先前的空 `Preedit` 为取消，
     /// 立即结束本次会话；若已切到其他位置，则保留 `empty_since` 让宽限期自然过期，既拦截原位置
     /// 迟到的 `Commit`，又避免宽限期过后永久丢弃新位置的直接上屏 `Commit`（如 X11）。
@@ -181,6 +209,8 @@ impl App {
         }
         match &ime {
             Ime::Preedit(text, _) if !text.is_empty() => {
+                #[cfg(all(windows, target_arch = "x86"))]
+                { self.ime.commit_echo = None; }
                 self.ime.recipient = Some(self.ime_recipient());
                 self.ime.empty_since = None;
             }
@@ -247,6 +277,14 @@ impl App {
             }
             Ime::Commit(text) => {
                 self.ime.clear_preedit();
+                #[cfg(all(windows, target_arch = "x86"))]
+                {
+                    self.ime.commit_echo = if !text.is_ascii() && !text.is_empty() {
+                        Some((self.ime_recipient(), text.clone(), Instant::now()))
+                    } else {
+                        None
+                    };
+                }
                 self.commit_text(text);
             }
             Ime::Disabled => self.ime.clear_preedit(),
@@ -548,6 +586,8 @@ impl App {
 #[derive(Default)]
 pub struct ImeState {
     recipient: Option<Recipient>,
+    #[cfg(all(windows, target_arch = "x86"))]
+    commit_echo: Option<(Recipient, String, Instant)>,
     /// 收到空 `Preedit` 清空组字文字的时刻，用于区分紧随其后的提交与用户取消组字。
     empty_since: Option<Instant>,
     /// 上一次同步输入法时的接收目标，用于在同一 `Focus` 内切换输入框时重置组字。
@@ -586,6 +626,21 @@ impl ImeState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(all(windows, target_arch = "x86"))]
+    fn legacy_commit_echo_is_consumed_once() {
+        let owner = Recipient::Editor(None);
+        let mut pending = Some((owner.clone(), "中文".into(), Instant::now()));
+        assert!(consume_commit_echo(&mut pending, &owner, Some("中")));
+        assert!(consume_commit_echo(&mut pending, &owner, Some("文")));
+        assert!(!consume_commit_echo(&mut pending, &owner, Some("文")));
+        pending = Some((owner.clone(), "中".into(), Instant::now()));
+        assert!(!consume_commit_echo(&mut pending, &owner, Some("a")));
+        assert!(!consume_commit_echo(&mut pending, &owner, Some("中")));
+        pending = Some((owner.clone(), "中".into(), Instant::now() - EMPTY_PREEDIT_GRACE));
+        assert!(!consume_commit_echo(&mut pending, &owner, Some("中")));
+    }
 
     #[test]
     fn menu_composition_leaves_the_document_selection_intact() {
