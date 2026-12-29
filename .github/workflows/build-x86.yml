@@ -67,7 +67,7 @@ jobs:
         shell: pwsh
         run: |
           $root = "target/$env:TARGET/release"
-          $zip = "$root/Winc-$env:VERSION-Windows-x86-32bit.zip"
+          $zip = "$root/Winc-$($env:VERSION)-Windows-x86-32bit.zip"
           Compress-Archive -Path "$root/winc.exe", "$root/winc-pty.exe" -DestinationPath $zip -Force
           $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           Write-Host "Portable ZIP SHA256: $digest"
@@ -90,7 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "v$env:VERSION"
-          $zip = "target/$env:TARGET/release/Winc-$env:VERSION-Windows-x86-32bit.zip"
+          $zip = "target/$env:TARGET/release/Winc-$($env:VERSION)-Windows-x86-32bit.zip"
           gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag already exists; not overwriting published binaries."

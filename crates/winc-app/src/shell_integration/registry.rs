@@ -462,15 +462,15 @@ pub(super) fn register_default_apps(registry: &mut impl Registry, exe: &Path, de
     for kind in FILE_TYPES {
         let class = format!("winc.{kind}");
         let own_key = format!(r"Software\Classes\{class}");
-        let command = format!(r"{own_key}\shell\open\command");
-        let own = registry.has_key(false, &command) || registry.has_key(true, &command);
-        if own {
-            // This Winc instance replaces its own stale launch commands.
-            registry.set_text(&format!(r"{own_key}\DefaultIcon"), "", &format!("{exe},0"));
-            registry.set_text(&command, "", &format!(r#""{exe}" "%1""#));
-        }
-        let class = if own { class.as_str() } else { SHARED_CLASS };
-        registry.set_text(&associations, &format!(".{}", kind.to_lowercase()), class);
+        // Always register a valid ProgID, including for the x86 portable build
+        // which was never installed using NSIS/MSI.
+        registry.set_text(&format!(r"{own_key}\DefaultIcon"), "", &format!("{exe},0"));
+        registry.set_text(
+            &format!(r"{own_key}\shell\open\command"),
+            "",
+            &format!(r#""{exe}" "%1""#),
+        );
+        registry.set_text(&associations, &format!(".{}", kind.to_lowercase()), &class);
     }
     // Repair the fallback even when all individual Winc classes exist.
     let key = format!(r"Software\Classes\{SHARED_CLASS}");

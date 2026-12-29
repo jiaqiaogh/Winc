@@ -148,7 +148,11 @@ fn registering_default_apps_writes_no_default_program() {
             .all(|(_, key)| !key.starts_with(r"Software\Classes\."))
     );
     let files = format!(r"{CAPABILITIES}\FileAssociations");
-    assert_eq!(registry.value(&files, ".txt"), Some("winc.file"));
+    assert_eq!(registry.value(&files, ".txt"), Some("winc.TXT"));
+    assert_eq!(
+        registry.value(r"Software\Classes\winc.TXT\shell\open\command", ""),
+        Some(r#""C:\Portable\winc.exe" "%1""#),
+    );
     let command = registry.value(r"Software\Classes\winc.file\shell\open\command", "");
     assert_eq!(command, Some(r#""C:\Portable\winc.exe" "%1""#));
 }
