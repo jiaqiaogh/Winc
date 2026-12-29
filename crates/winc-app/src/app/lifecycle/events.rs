@@ -390,6 +390,8 @@ impl App {
 
     /// 处理窗口事件 `event`。
     fn handle_window_event(&mut self, event: WindowEvent) {
+        #[cfg(all(windows, target_arch = "x86"))]
+        trace_legacy_ime(&event);
         if matches!(
             event,
             WindowEvent::KeyboardInput { .. }
@@ -1385,4 +1387,26 @@ impl App {
 /// 将 `at` 并入下一次唤醒的时间，取两者中较早的一个；`at` 为 `None` 时不变。
 fn earliest(wake: &mut Option<Instant>, at: Option<Instant>) {
     *wake = (*wake).into_iter().chain(at).min();
+}
+
+
+/// Opt-in diagnostic for legacy IME event ordering. Never enabled by default.
+#[cfg(all(windows, target_arch = "x86"))]
+fn trace_legacy_ime(event: &WindowEvent) {
+    use std::io::Write;
+    use std::sync::{Mutex, OnceLock};
+    static LOG: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
+    if !matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_)) {
+        return;
+    }
+    let Some(log) = LOG.get_or_init(|| {
+        if std::env::var("WINC_IME_TRACE").ok().as_deref() != Some("1") {
+            return None;
+        }
+        std::fs::File::create(std::env::temp_dir().join("winc-ime-trace.log"))
+            .ok().map(Mutex::new)
+    }) else { return; };
+    if let Ok(mut file) = log.lock() {
+        let _ = writeln!(file, "{:?} {:?}", std::time::SystemTime::now(), event);
+    }
 }
