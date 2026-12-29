@@ -1,0 +1,64 @@
+name: Build Winc Windows x86 (32-bit)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/build-x86.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build-x86:
+    name: Build x86 portable executables
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+      TARGET: i686-pc-windows-msvc
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@v4
+
+      - name: Install project's Rust toolchain with x86 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99.1"
+          targets: i686-pc-windows-msvc
+
+      - name: Build Windows 32-bit executables
+        shell: pwsh
+        run: cargo build --release --locked --target $env:TARGET -p winc -p winc-pty
+
+      - name: Verify executables are x86 (PE32)
+        shell: pwsh
+        run: |
+          $root = "target/$env:TARGET/release"
+          foreach ($name in @("winc.exe", "winc-pty.exe")) {
+            $path = Join-Path $root $name
+            if (-not (Test-Path $path)) { throw "Missing: $path" }
+            $stream = [IO.File]::OpenRead((Resolve-Path $path))
+            try {
+              $reader = [IO.BinaryReader]::new($stream)
+              $stream.Position = 0x3c
+              $offset = $reader.ReadInt32()
+              $stream.Position = $offset
+              if ($reader.ReadUInt32() -ne 0x4550) { throw "Invalid PE header: $name" }
+              $machine = $reader.ReadUInt16()
+              if ($machine -ne 0x14c) { throw "Not an x86 executable: $name (machine=$machine)" }
+              Write-Host "$name verified: PE x86 (0x014c)"
+            } finally { $stream.Dispose() }
+          }
+
+      - name: Upload Winc x86 (32-bit) test build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Winc-0.4.0-Windows-x86-32bit
+          path: |
+            target/i686-pc-windows-msvc/release/winc.exe
+            target/i686-pc-windows-msvc/release/winc-pty.exe
+          if-no-files-found: error
+          retention-days: 14
