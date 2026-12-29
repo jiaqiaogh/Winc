@@ -1455,6 +1455,7 @@ mod tests;
 impl Config {
     /// Apply defaults only to unset preferences.
     pub fn apply_windows_portable_defaults(&mut self) {
+        self.editor_size.get_or_insert(14.0);
         self.line_numbers.get_or_insert(true);
         self.sticky_scroll.get_or_insert(true);
         self.minimap.get_or_insert(true);
