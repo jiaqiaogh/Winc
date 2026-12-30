@@ -50,35 +50,39 @@ pub(super) fn composed_with_space(event: &KeyEvent, modifiers: ModifiersState) -
     Some(composed)
 }
 
-// Legacy Windows IMEs may echo a committed result through KeyboardInput.
+// Legacy x86 IMEs can emit the same result twice in one composition.
 #[cfg(all(windows, target_arch = "x86"))]
-fn consume_commit_echo(
-    pending: &mut Option<(Recipient, String, Instant)>,
-    recipient: &Recipient,
-    text: Option<&str>,
-) -> bool {
-    let Some((owner, remaining, at)) = pending.take() else { return false; };
-    let Some(text) = text.filter(|text| !text.is_empty()) else { return false; };
-    if &owner != recipient || at.elapsed() >= EMPTY_PREEDIT_GRACE {
-        return false;
+#[derive(Default)]
+struct LegacyCommit {
+    composing: bool,
+    last: Option<(Recipient, String, Instant)>,
+}
+
+#[cfg(all(windows, target_arch = "x86"))]
+impl LegacyCommit {
+    fn preedit(&mut self) {
+        self.composing = true;
+        self.last = None;
     }
-    let Some(rest) = remaining.strip_prefix(text) else { return false; };
-    if !rest.is_empty() {
-        *pending = Some((owner, rest.to_owned(), at));
+
+    fn duplicate(&mut self, owner: Recipient, text: &str, now: Instant) -> bool {
+        if self.last.as_ref().is_some_and(|(previous_owner, previous_text, at)| {
+            *previous_owner == owner && previous_text == text
+                && now.saturating_duration_since(*at) < EMPTY_PREEDIT_GRACE
+        }) {
+            return true;
+        }
+        self.last = if self.composing && !text.is_empty() {
+            Some((owner, text.to_owned(), now))
+        } else {
+            None
+        };
+        self.composing = false;
+        false
     }
-    true
 }
 
 impl App {
-    #[cfg(all(windows, target_arch = "x86"))]
-    pub(super) fn suppress_ime_echo(&mut self, event: &KeyEvent) -> bool {
-        if event.state != ElementState::Pressed {
-            return false;
-        }
-        let recipient = self.ime_recipient();
-        consume_commit_echo(&mut self.ime.commit_echo, &recipient, event.text.as_deref())
-    }
-
     /// 组字文字已清空时，若后续按键或点击仍发生在原组字位置，说明先前的空 `Preedit` 为取消，
     /// 立即结束本次会话；若已切到其他位置，则保留 `empty_since` 让宽限期自然过期，既拦截原位置
     /// 迟到的 `Commit`，又避免宽限期过后永久丢弃新位置的直接上屏 `Commit`（如 X11）。
@@ -185,6 +189,10 @@ impl App {
         if matches!(ime, Ime::Enabled) {
             self.ime.last_area = None;
         }
+        #[cfg(all(windows, target_arch = "x86"))]
+        if matches!(ime, Ime::Enabled | Ime::Disabled) {
+            self.ime.legacy_commit = LegacyCommit::default();
+        }
         if matches!(ime, Ime::Disabled) {
             self.ime.reset_session();
         }
@@ -210,7 +218,7 @@ impl App {
         match &ime {
             Ime::Preedit(text, _) if !text.is_empty() => {
                 #[cfg(all(windows, target_arch = "x86"))]
-                { self.ime.commit_echo = None; }
+                self.ime.legacy_commit.preedit();
                 self.ime.recipient = Some(self.ime_recipient());
                 self.ime.empty_since = None;
             }
@@ -229,7 +237,18 @@ impl App {
                     return;
                 }
             }
-            Ime::Commit(_) => {
+            Ime::Commit(text) => {
+                #[cfg(all(windows, target_arch = "x86"))]
+                {
+                    let owner = self.ime_recipient();
+                    if self.ime.legacy_commit.duplicate(owner, text, Instant::now()) {
+                        self.ime.clear_preedit();
+                        self.request_redraw();
+                        return;
+                    }
+                }
+                #[cfg(not(all(windows, target_arch = "x86")))]
+                let _ = text;
                 self.ime.empty_since = None;
                 if let Some(owner) = self.ime.recipient.take()
                     && owner != self.ime_recipient()
@@ -277,14 +296,6 @@ impl App {
             }
             Ime::Commit(text) => {
                 self.ime.clear_preedit();
-                #[cfg(all(windows, target_arch = "x86"))]
-                {
-                    self.ime.commit_echo = if !text.is_ascii() && !text.is_empty() {
-                        Some((self.ime_recipient(), text.clone(), Instant::now()))
-                    } else {
-                        None
-                    };
-                }
                 self.commit_text(text);
             }
             Ime::Disabled => self.ime.clear_preedit(),
@@ -587,7 +598,7 @@ impl App {
 pub struct ImeState {
     recipient: Option<Recipient>,
     #[cfg(all(windows, target_arch = "x86"))]
-    commit_echo: Option<(Recipient, String, Instant)>,
+    legacy_commit: LegacyCommit,
     /// 收到空 `Preedit` 清空组字文字的时刻，用于区分紧随其后的提交与用户取消组字。
     empty_since: Option<Instant>,
     /// 上一次同步输入法时的接收目标，用于在同一 `Focus` 内切换输入框时重置组字。
@@ -629,17 +640,23 @@ mod tests {
 
     #[test]
     #[cfg(all(windows, target_arch = "x86"))]
-    fn legacy_commit_echo_is_consumed_once() {
+    fn legacy_duplicate_commit_is_scoped_to_composition() {
         let owner = Recipient::Editor(None);
-        let mut pending = Some((owner.clone(), "中文".into(), Instant::now()));
-        assert!(consume_commit_echo(&mut pending, &owner, Some("中")));
-        assert!(consume_commit_echo(&mut pending, &owner, Some("文")));
-        assert!(!consume_commit_echo(&mut pending, &owner, Some("文")));
-        pending = Some((owner.clone(), "中".into(), Instant::now()));
-        assert!(!consume_commit_echo(&mut pending, &owner, Some("a")));
-        assert!(!consume_commit_echo(&mut pending, &owner, Some("中")));
-        pending = Some((owner.clone(), "中".into(), Instant::now() - EMPTY_PREEDIT_GRACE));
-        assert!(!consume_commit_echo(&mut pending, &owner, Some("中")));
+        let now = Instant::now();
+        let mut state = LegacyCommit::default();
+        state.preedit();
+        assert!(!state.duplicate(owner.clone(), "家雀", now));
+        assert!(state.duplicate(owner.clone(), "家雀", now + Duration::from_millis(3)));
+        state.preedit();
+        assert!(!state.duplicate(owner.clone(), "家雀", now + Duration::from_millis(4)));
+        assert!(state.duplicate(owner.clone(), "家雀", now + Duration::from_millis(5)));
+        assert!(!state.duplicate(owner.clone(), "家雀", now + Duration::from_millis(105)));
+        state.preedit();
+        assert!(!state.duplicate(owner.clone(), "哈哈", now));
+        assert!(!state.duplicate(Recipient::Popup, "哈哈", now));
+        let mut direct = LegacyCommit::default();
+        assert!(!direct.duplicate(owner.clone(), "中", now));
+        assert!(!direct.duplicate(owner, "中", now));
     }
 
     #[test]
