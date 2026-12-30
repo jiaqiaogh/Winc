@@ -34,3 +34,15 @@ fn code_breaks_after_punctuation_and_positions_map_back() {
     );
     assert_eq!(breaks(&['a', 'b'], 0, 4).rows(), 2);
 }
+
+#[test]
+fn short_cjk_prefix_does_not_strand_long_ascii_token() {
+    let text = "家雀abcdefghijklmnopqrstuvwxyz";
+    let chars: Vec<char> = text.chars().collect();
+    let b = breaks(&chars, 12, 4);
+    assert!(b.starts[0] > 2);
+    let mut streamed = Vec::new();
+    each_break(text, 12, 4, |at| streamed.push(at));
+    assert_eq!(b.starts, streamed);
+    assert_eq!(split(text, 12).concat(), text);
+}

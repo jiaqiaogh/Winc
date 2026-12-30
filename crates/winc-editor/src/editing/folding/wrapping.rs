@@ -922,9 +922,9 @@ impl Document {
         )
     }
 
-    /// 返回显示行内距离定点位置最近的光标位置。
+    /// 返回显示行内距离定点位置最近的光标位置，包括折行末尾的选择边界。
     pub fn pos_in_row_x(&self, row: usize, x: usize, tab_width: usize) -> usize {
-        self.row_hit(row, x, self.cell_rule(tab_width), false)
+        self.row_hit_with_end(row, x, self.cell_rule(tab_width), false, true)
     }
 
     /// 返回显示行内覆盖定点位置的字符位置。
@@ -933,6 +933,10 @@ impl Document {
     }
 
     fn row_hit(&self, row: usize, x: usize, rule: CellRule, under: bool) -> usize {
+        self.row_hit_with_end(row, x, rule, under, false)
+    }
+
+    fn row_hit_with_end(&self, row: usize, x: usize, rule: CellRule, under: bool, allow_end: bool) -> usize {
         if self
             .folds
             .ghost_rows()
@@ -954,7 +958,7 @@ impl Document {
             } else {
                 layout.segment_col(x, gaps, offset)
             };
-        if !last {
+        if !last && !allow_end {
             col = col.min(range.end.saturating_sub(1)).max(range.start);
         }
         let pos = self.text.line_col_to_pos(line, window.col + col);
@@ -1000,7 +1004,7 @@ impl Document {
         if row as usize >= self.row_count() {
             return Some((self.text.end_pos(), goal));
         }
-        Some((self.pos_in_row_x(row as usize, goal, tab_width), goal))
+        Some((self.row_hit(row as usize, goal, self.cell_rule(tab_width), false), goal))
     }
 
     /// 返回段内指定范围的末尾定点位置，包含缩进和内联提示。
@@ -1068,6 +1072,15 @@ mod tests {
         let mut doc = Document::empty(DocumentId(1));
         doc.text = Content::Large(Box::new(large));
         (doc, dir)
+    }
+
+    #[test]
+    fn mouse_boundary_can_select_last_wrapped_character() {
+        let mut doc = Document::from_text(DocumentId(1), "家雀家雀");
+        doc.ensure_wrap(Some(4), 4);
+        assert_eq!(doc.rows_of(0), 2);
+        assert_eq!(doc.pos_in_row_x(0, 4 * SUB, 4), 2);
+        assert_eq!(doc.pos_under_x(0, 4 * SUB, 4), 1);
     }
 
     #[test]

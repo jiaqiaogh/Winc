@@ -422,7 +422,16 @@ fn row_cut<C: RowChars + ?Sized>(
         cut -= 1;
     }
     let cut = if can_break(chars.at(cut - 1), chars.at(cut)) {
-        cut
+        // A short CJK prefix followed by a long ASCII token must not leave most
+        // of the display row empty. Fill the row at a character boundary instead.
+        if is_wide(chars.at(cut - 1)) && chars.at(cut).is_ascii_alphanumeric()
+            && (cut..end).all(|i| chars.at(i).is_ascii_alphanumeric())
+            && (end - cut).saturating_mul(SUB) >= width.saturating_sub(offset) / 2
+        {
+            end
+        } else {
+            cut
+        }
     } else {
         end
     };
