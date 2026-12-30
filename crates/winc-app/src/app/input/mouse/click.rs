@@ -10,6 +10,8 @@ impl App {
     ///
     /// 左键按在按钮上时先不执行，留到松开（见 [`App::release_button`]）。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        #[cfg(all(windows, target_arch = "x86"))]
+        self.cancel_wrap_ime_anchor();
         self.vim_commit_insert_prefix();
         // 按住修饰键点击不算单按修饰键。
         self.input.taps = Default::default();

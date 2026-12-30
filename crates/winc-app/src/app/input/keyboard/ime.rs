@@ -212,13 +212,21 @@ impl App {
                 .empty_since
                 .is_some_and(|at| at.elapsed() >= EMPTY_PREEDIT_GRACE)
         {
-            self.ime.recipient = None;
-            self.ime.empty_since = None;
+            self.ime.reset_session();
         }
         match &ime {
             Ime::Preedit(text, _) if !text.is_empty() => {
                 #[cfg(all(windows, target_arch = "x86"))]
-                self.ime.legacy_commit.preedit();
+                {
+                    self.ime.legacy_commit.preedit();
+                    if self.ime.wrap_anchor.is_none() && self.ime.preedit.is_empty()
+                        && matches!(self.ime_recipient(), Recipient::Editor(Some(_)))
+                        && let Some(doc) = self.editor.active()
+                        && doc.is_wrapping()
+                    {
+                        self.ime.wrap_anchor = Some((doc.id, doc.revision, doc.selection));
+                    }
+                }
                 self.ime.recipient = Some(self.ime_recipient());
                 self.ime.empty_since = None;
             }
@@ -295,6 +303,14 @@ impl App {
                 }
             }
             Ime::Commit(text) => {
+                #[cfg(all(windows, target_arch = "x86"))]
+                if let Some((id, revision, selection)) = self.ime.wrap_anchor.take()
+                    && matches!(self.ime_recipient(), Recipient::Editor(Some(current)) if current == id)
+                    && let Some(doc) = self.editor.active_mut()
+                    && doc.id == id && doc.revision == revision && doc.is_wrapping()
+                {
+                    doc.selection = selection;
+                }
                 self.ime.clear_preedit();
                 self.commit_text(text);
             }
@@ -340,6 +356,18 @@ impl App {
             Focus::Terminal => self.terminal_commit(&text),
             _ => {}
         }
+    }
+
+    #[cfg(all(windows, target_arch = "x86"))]
+    pub(in crate::app) fn cancel_wrap_ime_anchor(&mut self) {
+        self.ime.wrap_anchor = None;
+    }
+
+    #[cfg(all(windows, target_arch = "x86"))]
+    pub(super) fn wrapped_ime_process_key(&self, event: &KeyEvent) -> bool {
+        event.logical_key == Key::Named(NamedKey::Process)
+            && matches!(self.ime_recipient(), Recipient::Editor(Some(_)))
+            && self.editor.active().is_some_and(|doc| doc.is_wrapping())
     }
 
     fn ime_awaiting_commit(&self) -> bool {
@@ -599,6 +627,8 @@ pub struct ImeState {
     recipient: Option<Recipient>,
     #[cfg(all(windows, target_arch = "x86"))]
     legacy_commit: LegacyCommit,
+    #[cfg(all(windows, target_arch = "x86"))]
+    wrap_anchor: Option<(winc_editor::DocumentId, u64, Selection)>,
     /// 收到空 `Preedit` 清空组字文字的时刻，用于区分紧随其后的提交与用户取消组字。
     empty_since: Option<Instant>,
     /// 上一次同步输入法时的接收目标，用于在同一 `Focus` 内切换输入框时重置组字。
@@ -629,6 +659,8 @@ impl ImeState {
     }
 
     fn reset_session(&mut self) {
+        #[cfg(all(windows, target_arch = "x86"))]
+        { self.wrap_anchor = None; }
         self.recipient = None;
         self.empty_since = None;
     }

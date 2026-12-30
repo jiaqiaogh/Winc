@@ -94,7 +94,15 @@ impl App {
         if self.pointer.drag.pending_selection() && !is_modifier(&event.logical_key) {
             self.end_pointer_drag();
         }
+        #[cfg(all(windows, target_arch = "x86"))]
+        if self.wrapped_ime_process_key(event) {
+            return;
+        }
         self.clear_ime_empty_wait();
+        #[cfg(all(windows, target_arch = "x86"))]
+        if matches!(event.logical_key, Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End | NamedKey::PageUp | NamedKey::PageDown | NamedKey::Escape)) {
+            self.cancel_wrap_ime_anchor();
+        }
         // 模态提示框先于下层的筛选、取色和拖动处理按键。
         let altgr = self.types_altgr(event);
         let cmd = self.command_held() && !altgr;
