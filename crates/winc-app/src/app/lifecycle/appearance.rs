@@ -317,6 +317,12 @@ pub(in crate::app) fn font_specs(config: &Config) -> [Vec<FontSpec>; 3] {
     } else {
         terminal
     };
+    // Windows defaults to Microsoft YaHei UI; explicit user fonts still take precedence.
+    let editor = if cfg!(windows) && editor.is_empty() {
+        vec![FontSpec::Name("Microsoft YaHei UI".to_owned())]
+    } else {
+        editor
+    };
     [editor, configured_fonts(&config.ui_font), terminal]
 }
 
